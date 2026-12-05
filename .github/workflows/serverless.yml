@@ -25,8 +25,9 @@ concurrency:
   queue: max
   cancel-in-progress: false
 jobs:
+  # Automatic runs (schedule and deploy after tests) need no approval, so collection keeps running around the clock.
   cloud:
-    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_sha == github.sha)
+    if: github.event_name != 'workflow_dispatch' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_sha == github.sha))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -72,6 +73,87 @@ jobs:
         env:
           TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_PROBE_TOKEN }}
           CLOUD_ACTION: ${{ (github.event_name == 'workflow_run' && 'deploy') || inputs.action || 'scheduled' }}
+          LEGACY_STOPPED: ${{ inputs.legacy_stopped }}
+        run: |
+          case "$CLOUD_ACTION" in
+            sources) python3 tools/check_sources.py ;;
+            deploy)
+              python3 serverless/deploy.py
+              # A full pass over the catalogue can outlast one job and throttle the
+              # management gateway; pause at the budget and resume in scheduled ticks.
+              python3 serverless/refresh_facts.py --budget 900
+              # Screen diagnostics must not prevent collection after a safe deploy.
+              python3 serverless/collect.py
+              python3 serverless/health_check.py
+              python3 serverless/operations_check.py
+              python3 serverless/menu_check.py
+              python3 serverless/notification_check.py
+              ;;
+            scheduled) python3 serverless/scheduled.py ;;
+            collect)
+              python3 serverless/collect.py
+              python3 serverless/ads_worker.py
+              ;;
+            ads) python3 serverless/ads_worker.py ;;
+            resume)
+              if [ "$LEGACY_STOPPED" != 'true' ]; then
+                echo 'Suspend Render and disable its old collector before final migration.'
+                exit 1
+              fi
+              python3 serverless/migrate.py "$CLOUD_ACTION" --legacy-stopped
+              python3 serverless/collect.py
+              ;;
+            check|preview|pause) python3 serverless/migrate.py "$CLOUD_ACTION" ;;
+            *) exit 1 ;;
+          esac
+  # Manual runs (deploy, cutover, pause and so on) wait for the owner's approval in the production environment.
+  cloud-manual:
+    if: github.event_name == 'workflow_dispatch'
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CLOUD_MANAGEMENT_GATE: '1'
+      CLOUD_REQUEST_INTERVAL: '2'
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: serverless/package-lock.json
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: serverless
+      - name: Verify runtime and migration tests
+        run: |
+          node --test serverless/tests/*.test.js
+          python3 -m unittest discover -s tests -q
+      - name: Legacy staging operation
+        if: inputs.action == 'stage' || inputs.action == 'cutover'
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_PROBE_TOKEN }}
+          SUPABASE_URL: https://iajwyuldjwptkbafpmgl.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CLOUD_ACTION: ${{ inputs.action }}
+          LEGACY_STOPPED: ${{ inputs.legacy_stopped }}
+        run: |
+          if [ "$CLOUD_ACTION" = 'cutover' ]; then
+            test "$LEGACY_STOPPED" = 'true'
+            python3 serverless/migrate.py cutover --legacy-stopped
+          else
+            python3 serverless/migrate.py stage
+          fi
+      - name: Run operation
+        if: inputs.action != 'stage' && inputs.action != 'cutover'
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_PROBE_TOKEN }}
+          CLOUD_ACTION: ${{ inputs.action || 'scheduled' }}
           LEGACY_STOPPED: ${{ inputs.legacy_stopped }}
         run: |
           case "$CLOUD_ACTION" in
