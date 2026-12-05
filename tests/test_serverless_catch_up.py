@@ -69,7 +69,8 @@ class CatchUpWorkerTests(unittest.TestCase):
     def test_workflow_uses_reviewed_action_pins_and_existing_step_scoped_secret(self):
         text = (ROOT / '.github/workflows/catch-up.yml').read_text()
         trusted = (ROOT / '.github/workflows/serverless.yml').read_text()
-        self.assertEqual(re.findall(r'uses: (\S+)', text), re.findall(r'uses: (\S+)', trusted))
+        # serverless.yml repeats its jobs (scheduled and manual), so the same pins may appear more than once.
+        self.assertEqual(set(re.findall(r'uses: (\S+)', text)), set(re.findall(r'uses: (\S+)', trusted)))
         self.assertIn('persist-credentials: false', text)
         self.assertIn("node-version: '24'", text)
         self.assertIn("python-version: '3.12'", text)
