@@ -134,6 +134,12 @@ def failure_reason(command, fields, output):
     text = re.sub(r'[\x00-\x1f\x7f]+', ' ', str(output.get('reason') or '')).strip()[:200]
     if operation.startswith('backup_'):
         return f'; platform said: {text}' if text else ''
+    # The admin endpoint itself reports "diag op=… calls=N rows=N Class: text" with
+    # digits, quoted values and non-ASCII characters already removed from the text.
+    diag = re.fullmatch(r'(?:Uncaught exception: )?(?:Error: )?(diag op=[a-z_]{1,40} calls=\d{1,7} rows=\d{1,9} '
+                        r'[A-Za-z]{1,30}: [^0-9"\'`\x00-\x1f\x7f-\uffff]{0,120})', text)
+    if re.fullmatch(r'[a-z_]{1,40}', operation) and diag:
+        return f'; operation {operation}; {diag.group(1)}'
     # Other operations name only their static operation and the platform's own
     # resource-limit wording, such as "Sqlite query rows_read limit exceeded" or
     # "Too many subrequests": letters, spaces and underscores only, and a limit
