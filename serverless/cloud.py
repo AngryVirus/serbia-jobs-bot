@@ -128,10 +128,19 @@ def failure_reason(command, fields, output):
     redacts access tokens and truncates the text.
     """
     args = fields.get('args')
-    if command != 'run' or not isinstance(args, dict) or not str(args.get('operation', '')).startswith('backup_'):
+    if command != 'run' or not isinstance(args, dict):
         return ''
+    operation = str(args.get('operation', ''))
     text = re.sub(r'[\x00-\x1f\x7f]+', ' ', str(output.get('reason') or '')).strip()[:200]
-    return f'; platform said: {text}' if text else ''
+    if operation.startswith('backup_'):
+        return f'; platform said: {text}' if text else ''
+    # Other operations name only their static operation and the platform's own
+    # limit wording, such as "Sqlite query rows_read limit exceeded". Any other
+    # text could carry data and stays withheld.
+    if re.fullmatch(r'[a-z_]{1,40}', operation) and re.fullmatch(
+            r'(?:Uncaught exception: )?(?:Error: )?(?:Sqlite query [a-z_]{1,30}|[A-Za-z]{1,20}(?: [A-Za-z]{1,20}){0,3}) limit exceeded', text):
+        return f'; operation {operation}; platform said: {text}'
+    return ''
 
 
 def call(command, **fields):
