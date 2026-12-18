@@ -5,7 +5,7 @@ on:
       action:
         description: Operation (stage preserves current bot; cutover switches it)
         type: choice
-        options: [check, sources, deploy, stage, cutover, preview, collect, ads, pause, resume]
+        options: [check, sources, deploy, stage, cutover, preview, collect, ads, notice, pause, resume]
         default: check
       legacy_stopped:
         description: Render is suspended AND the old Check Serbia jobs workflow is disabled
@@ -94,6 +94,7 @@ jobs:
               python3 serverless/ads_worker.py
               ;;
             ads) python3 serverless/ads_worker.py ;;
+            notice) python3 serverless/system_notice.py ;;
             resume)
               if [ "$LEGACY_STOPPED" != 'true' ]; then
                 echo 'Suspend Render and disable its old collector before final migration.'

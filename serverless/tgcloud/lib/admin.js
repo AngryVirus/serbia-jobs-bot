@@ -19,6 +19,7 @@ import { libraryRoute } from './library.js';
 import { SOURCE_NAMES } from './config.js';
 import { sourceEnabled } from './source-policy.js';
 import { adTick } from './ads.js';
+import { systemNoticeBatch, systemNoticeStats } from './system-notice.js';
 import { ownerReport, ownerRoute, OWNER_ID, notifyReports,reportAuthorsPanel } from './owner.js';
 import { card, jobButtons, menu, filtersPanel, choicePanel, translatedCard, safe } from './ui.js';
 // Crawl checkpoints contain only public source URLs and URL digests, never jobs or users.
@@ -321,6 +322,8 @@ export async function administer(input, ctx, deps) {
   }
   // Cron and delivery are inert until cutover; no baseline import can send mail.
   assert(await store.meta('active'), 'Cloud bot not active');
+  if(op==='system_notice_batch')return systemNoticeBatch(store,deps.api,input);
+  if(op==='system_notice_stats')return systemNoticeStats(store,input);
   if(op==='facts_status')return {version:await store.meta('facts_version'),progress:await store.meta('facts_progress')};
   if(['facts_begin','facts_page','facts_apply','facts_finish','facts_release'].includes(op)){
     assert(typeof input.version==='string'&&/^[a-f0-9]{64}$/.test(input.version)&&typeof input.owner==='string'&&/^[a-f0-9-]{36}$/.test(input.owner),'Invalid facts migration');
