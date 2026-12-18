@@ -249,18 +249,21 @@ export async function administer(input, ctx, deps) {
   if(op==='catalog_probe' && input.mode==='store') {
     // The real tap path: Store.jobs(), grouping and visibility. copies>1 keeps
     // several catalogues alive at once to show the memory headroom left.
-    const copies=[1,2,3,4,6].includes(input.copies)?input.copies:1,held=[];let groups=[];
-    for(let i=0;i<copies;i++){const jobs=await store.jobs();groups=groupJobs(jobs);held.push(jobs,groups);}
-    return {mode:'store',copies,rows:held[0].length,groups:groups.length,visible:visibleJobs(groups,settings()).length};
+    // keep:false builds the catalogue the same number of times but holds none of it.
+    const copies=[1,2,3,4,6].includes(input.copies)?input.copies:1,held=[];let groups=[],last=[];
+    for(let i=0;i<copies;i++){const jobs=await store.jobs({slim:input.slim!==false});groups=groupJobs(jobs);last=jobs;if(input.keep!==false)held.push(jobs,groups);}
+    if(!held.length)held.push(last);
+    return {mode:'store',copies,keep:input.keep!==false,slim:input.slim!==false,rows:held[0].length,groups:groups.length,visible:visibleJobs(groups,settings()).length};
   }
   if(op==='catalog_probe' && ['stream','hold'].includes(input.mode)) {
     let before=Number.MAX_SAFE_INTEGER,pages=0,rows=0,chars=0;const held=[];
-    while(true){
+    const repeat=[1,2,3,4,6].includes(input.repeat)?input.repeat:1;
+    for(let pass=0;pass<repeat;pass++,before=Number.MAX_SAFE_INTEGER)while(true){
       const page=await store.db.all('SELECT id,payload FROM sjc_jobs WHERE id<:before ORDER BY id DESC LIMIT 100',{':before':before});pages++;rows+=page.length;
       for(const row of page){chars+=row.payload.length;if(input.mode==='stream')JSON.parse(row.payload);else held.push(row.payload);}
       if(page.length<100)break;before=page[page.length-1].id;
     }
-    return {mode:input.mode,pages,rows,payload_kb:Math.round(chars/1024),held:held.length};
+    return {mode:input.mode,repeat,pages,rows,payload_kb:Math.round(chars/1024),held:held.length};
   }
   if(op==='catalog_probe') {
     const limit=[1000,2000,4000,0].includes(input.limit)?input.limit||Number.MAX_SAFE_INTEGER:1000, result={limit:input.limit||'all'};

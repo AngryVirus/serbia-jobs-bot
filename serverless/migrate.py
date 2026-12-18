@@ -80,7 +80,7 @@ def main():
         routing = call('routing')
         print(json.dumps({'runtime_ready': init['ready'], 'active': init['active'], 'sources': init['sources'], 'counts': init['counts'], 'webhook_host': urlsplit(routing.get('url','')).hostname, 'webhook_in_sync': routing.get('in_sync')}, ensure_ascii=False))
         # Read-only catalogue timing by size; a stopped size ends the probe, not the check.
-        for probe in ({'mode': 'compare'}, {'mode': 'store', 'copies': 2}, {'mode': 'store', 'copies': 3}, {'mode': 'store', 'copies': 4}, {'mode': 'store', 'copies': 6}):
+        for probe in ({'mode': 'stream', 'repeat': 3}, {'mode': 'stream', 'repeat': 6}, {'mode': 'hold', 'repeat': 2}, {'mode': 'hold', 'repeat': 3}, {'mode': 'store', 'copies': 3, 'keep': False}, {'mode': 'store', 'copies': 2, 'slim': False}, {'mode': 'store', 'copies': 3, 'slim': False, 'keep': False}):
             try:
                 print('Catalog probe', json.dumps(invoke('catalog_probe', **probe), sort_keys=True), flush=True)
             except (RuntimeError, ValueError, OSError) as error:
