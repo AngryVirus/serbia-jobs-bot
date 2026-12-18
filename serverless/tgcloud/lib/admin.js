@@ -8,7 +8,7 @@ import { renderImage } from './image-renderer.js';
 import { sourceHistory, analyticsPanel, freshness, successfulCollection, deliveryForbidden, SUBSCRIBED_SQL } from './analytics.js';
 import { backupOperation } from './backup.js';
 import { healthTick } from './health.js';
-import { Store, TABLES, assert, positive, clearCatalogRows } from './store.js';
+import { Store, TABLES, assert, positive } from './store.js';
 import { settings, contains, belgradeDay, validUrl } from './filters.js';
 import { groupJobs, visibleJobs, hiddenGroups } from './catalog.js';
 import { notificationPlans, savedSearches } from './searches.js';
@@ -215,6 +215,13 @@ export async function administer(input, ctx, deps) {
   // platform stops a larger one.
   // stream: parse every page and keep nothing (processor work, little memory);
   // hold: keep every raw row without parsing (memory of the raw text only).
+  if(op==='catalog_probe' && input.mode==='store') {
+    // The real tap path: Store.jobs(), grouping and visibility. copies>1 keeps
+    // several catalogues alive at once to show the memory headroom left.
+    const copies=[1,2,3].includes(input.copies)?input.copies:1,held=[];let groups=[];
+    for(let i=0;i<copies;i++){const jobs=await store.jobs();groups=groupJobs(jobs);held.push(jobs,groups);}
+    return {mode:'store',copies,rows:held[0].length,groups:groups.length,visible:visibleJobs(groups,settings()).length};
+  }
   if(op==='catalog_probe' && ['stream','hold'].includes(input.mode)) {
     let before=Number.MAX_SAFE_INTEGER,pages=0,rows=0,chars=0;const held=[];
     while(true){
@@ -276,7 +283,6 @@ export async function administer(input, ctx, deps) {
   if (op === 'reset_stage') {
     assert(!await store.meta('active') && !await store.meta('ever_active'), 'Cannot erase an activated bot');
     for (const table of ['sjc_users','sjc_jobs','sjc_deliveries','sjc_records']) await deps.db.run(`DELETE FROM ${table}`);
-    clearCatalogRows(deps.db);
     await store.setMeta('migration', { state: 'importing' });
     return { reset: true };
   }
