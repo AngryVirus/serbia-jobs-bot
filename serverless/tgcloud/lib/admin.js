@@ -204,7 +204,9 @@ export async function administer(input, ctx, deps) {
     assert(window.total===3,'Bounded maintenance pagination SQL unsupported');
     const start = Date.now(), jobs = await store.jobs(), groups = groupJobs(jobs);
     const visible = visibleJobs(groups, settings());
-    for (const job of jobs) {
+    // Cards are checked for what users can be shown: rendering every stored
+    // record (8 000+) in one invocation exceeded the platform's limits.
+    for (const job of visible) {
       assert(typeof card(job, true) === 'string', 'Invalid vacancy card');
       assert(jobButtons(job).flat().every(b => !b.callback_data || b.callback_data.length <= 64), 'Invalid callback length');
     }
