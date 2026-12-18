@@ -223,6 +223,19 @@ export async function administer(input, ctx, deps) {
     const rows=await store.db.all("SELECT state,CAST((expires-CASE state WHEN 'done' THEN 172800000 ELSE 180000 END)/3600000 AS INTEGER) AS hour,COUNT(*) AS n FROM sjc_updates GROUP BY 1,2 ORDER BY 2,1");
     return {hours:rows.map(r=>({hour:new Date(r.hour*3600000).toISOString().slice(5,13)+'Z',state:r.state,n:r.n}))};
   }
+  if(op==='catalog_probe' && input.mode==='fields') {
+    // Read-only: characters per top-level and _cloud field over the catalogue,
+    // page by page. Field names and totals only, never values.
+    const total={},cloud={};let before=Number.MAX_SAFE_INTEGER,rows=0,cyrillic=0,desc=0,long=0;
+    const add=(m,o)=>{for(const[k,v]of Object.entries(o||{}))if(Object.keys(m).length<80||m[k])m[k]=(m[k]||0)+JSON.stringify(v??null).length;};
+    while(true){
+      const page=await store.db.all('SELECT id,payload FROM sjc_jobs WHERE id<:before ORDER BY id DESC LIMIT 100',{':before':before});
+      for(const r of page){const j=JSON.parse(r.payload);rows++;add(total,j);add(cloud,j._cloud);const d=String(j.description||'');desc+=d.length;if(d.length>2000)long++;if(/[\u0400-\u04ff]/.test(d))cyrillic++;}
+      if(page.length<100)break;before=page[page.length-1].id;
+    }
+    const top=m=>Object.entries(m).sort((a,b)=>b[1]-a[1]).slice(0,15).map(([k,n])=>[k,Math.round(n/1024)]);
+    return {rows,kb:top(total),cloud_kb:top(cloud),description_kb:Math.round(desc/1024),over_2000:long,cyrillic};
+  }
   if(op==='catalog_probe' && input.mode==='store') {
     // The real tap path: Store.jobs(), grouping and visibility. copies>1 keeps
     // several catalogues alive at once to show the memory headroom left.
