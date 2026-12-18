@@ -85,6 +85,7 @@ def main():
                 print('Catalog probe', json.dumps(invoke('catalog_probe', **probe), sort_keys=True), flush=True)
             except (RuntimeError, ValueError, OSError) as error:
                 print('Catalog probe', json.dumps(probe), 'stopped:', error, flush=True)
+        print('Update health', json.dumps(invoke('update_health'), sort_keys=True), flush=True)
         try:
             print('Deploy audit', json.dumps(invoke('audit'), sort_keys=True), flush=True)
         except (RuntimeError, ValueError, OSError) as error:

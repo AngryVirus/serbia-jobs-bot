@@ -217,6 +217,12 @@ export async function administer(input, ctx, deps) {
   // platform stops a larger one.
   // stream: parse every page and keep nothing (processor work, little memory);
   // hold: keep every raw row without parsing (memory of the raw text only).
+  if(op==='update_health') {
+    // Read-only: handled ('done', kept 48 h) and unfinished updates per hour,
+    // by finish or claim time. Counts only; no update keys or user data.
+    const rows=await store.db.all("SELECT state,CAST((expires-CASE state WHEN 'done' THEN 172800000 ELSE 180000 END)/3600000 AS INTEGER) AS hour,COUNT(*) AS n FROM sjc_updates GROUP BY 1,2 ORDER BY 2,1");
+    return {hours:rows.map(r=>({hour:new Date(r.hour*3600000).toISOString().slice(5,13)+'Z',state:r.state,n:r.n}))};
+  }
   if(op==='catalog_probe' && input.mode==='store') {
     // The real tap path: Store.jobs(), grouping and visibility. copies>1 keeps
     // several catalogues alive at once to show the memory headroom left.
