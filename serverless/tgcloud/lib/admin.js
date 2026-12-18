@@ -19,6 +19,7 @@ import { libraryRoute } from './library.js';
 import { SOURCE_NAMES } from './config.js';
 import { sourceEnabled } from './source-policy.js';
 import { adTick } from './ads.js';
+import { systemNoticeBatch, systemNoticeStats } from './system-notice.js';
 import { ownerReport, ownerRoute, OWNER_ID, notifyReports,reportAuthorsPanel } from './owner.js';
 import { card, jobButtons, menu, filtersPanel, choicePanel, translatedCard, safe } from './ui.js';
 // Crawl checkpoints contain only public source URLs and URL digests, never jobs or users.
@@ -203,11 +204,48 @@ export async function administer(input, ctx, deps) {
     assert(window.total===3,'Bounded maintenance pagination SQL unsupported');
     const start = Date.now(), jobs = await store.jobs(), groups = groupJobs(jobs);
     const visible = visibleJobs(groups, settings());
-    for (const job of jobs) {
+    // Cards are checked for what users can be shown: rendering every stored
+    // record (8 000+) in one invocation exceeded the platform's limits.
+    for (const job of visible) {
       assert(typeof card(job, true) === 'string', 'Invalid vacancy card');
       assert(jobButtons(job).flat().every(b => !b.callback_data || b.callback_data.length <= 64), 'Invalid callback length');
     }
     return { records: jobs.length, unique: groups.length, duplicates: jobs.length-groups.length, visible: visible.length, elapsed_ms: Date.now()-start };
+  }
+  // Read-only timing of each stage of a catalogue read over the newest N rows
+  // (0 = all). Separate calls per size still report the smaller sizes if the
+  // platform stops a larger one.
+  // stream: parse every page and keep nothing (processor work, little memory);
+  // hold: keep every raw row without parsing (memory of the raw text only).
+  if(op==='catalog_probe' && input.mode==='store') {
+    // The real tap path: Store.jobs(), grouping and visibility. copies>1 keeps
+    // several catalogues alive at once to show the memory headroom left.
+    const copies=[1,2,3].includes(input.copies)?input.copies:1,held=[];let groups=[];
+    for(let i=0;i<copies;i++){const jobs=await store.jobs();groups=groupJobs(jobs);held.push(jobs,groups);}
+    return {mode:'store',copies,rows:held[0].length,groups:groups.length,visible:visibleJobs(groups,settings()).length};
+  }
+  if(op==='catalog_probe' && ['stream','hold'].includes(input.mode)) {
+    let before=Number.MAX_SAFE_INTEGER,pages=0,rows=0,chars=0;const held=[];
+    while(true){
+      const page=await store.db.all('SELECT id,payload FROM sjc_jobs WHERE id<:before ORDER BY id DESC LIMIT 100',{':before':before});pages++;rows+=page.length;
+      for(const row of page){chars+=row.payload.length;if(input.mode==='stream')JSON.parse(row.payload);else held.push(row.payload);}
+      if(page.length<100)break;before=page[page.length-1].id;
+    }
+    return {mode:input.mode,pages,rows,payload_kb:Math.round(chars/1024),held:held.length};
+  }
+  if(op==='catalog_probe') {
+    const limit=[1000,2000,4000,0].includes(input.limit)?input.limit||Number.MAX_SAFE_INTEGER:1000, result={limit:input.limit||'all'};
+    let started=Date.now(),before=Number.MAX_SAFE_INTEGER,pages=0;const rows=[];
+    while(rows.length<limit){
+      const page=await store.db.all('SELECT id,payload FROM sjc_jobs WHERE id<:before ORDER BY id DESC LIMIT 100',{':before':before});pages++;
+      rows.push(...page.slice(0,limit-rows.length));if(page.length<100)break;before=page[page.length-1].id;
+    }
+    result.rows=rows.length;result.pages=pages;result.payload_kb=Math.round(rows.reduce((n,r)=>n+r.payload.length,0)/1024);result.read_ms=Date.now()-started;
+    started=Date.now();const jobs=rows.map(r=>({...JSON.parse(r.payload),id:r.id}));result.parse_ms=Date.now()-started;
+    started=Date.now();await store.decorateJobs(jobs);result.decorate_ms=Date.now()-started;
+    started=Date.now();const groups=groupJobs(jobs);result.group_ms=Date.now()-started;result.groups=groups.length;
+    started=Date.now();result.visible=visibleJobs(groups,settings()).length;result.visible_ms=Date.now()-started;
+    return result;
   }
   if(op==='operations_check') {
     const section=input.section||'all';
@@ -292,6 +330,8 @@ export async function administer(input, ctx, deps) {
   }
   // Cron and delivery are inert until cutover; no baseline import can send mail.
   assert(await store.meta('active'), 'Cloud bot not active');
+  if(op==='system_notice_batch')return systemNoticeBatch(store,deps.api,input);
+  if(op==='system_notice_stats')return systemNoticeStats(store,input);
   if(op==='facts_status')return {version:await store.meta('facts_version'),progress:await store.meta('facts_progress')};
   if(['facts_begin','facts_page','facts_apply','facts_finish','facts_release'].includes(op)){
     assert(typeof input.version==='string'&&/^[a-f0-9]{64}$/.test(input.version)&&typeof input.owner==='string'&&/^[a-f0-9-]{36}$/.test(input.owner),'Invalid facts migration');

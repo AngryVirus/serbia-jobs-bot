@@ -72,6 +72,51 @@ class CoordinationTests(unittest.TestCase):
                 cloud.invoke('backup_page', id='synthetic')
             self.assertLess(len(str(long.exception)), 330)
 
+    def test_other_operations_show_only_plain_platform_limit_text(self):
+        def failing(reason):
+            output = json.dumps({'ok': False, 'status': 400, 'code': 400, 'reason': reason})
+            return subprocess.CompletedProcess([], 1, stdout=output, stderr='')
+        env = {'TGCLOUD_TOKEN': 'app8802394224:synthetic_never_real'}
+        with patch.object(cloud, 'environment', return_value=env), patch.object(cloud, 'pace'), \
+             patch.object(cloud.subprocess, 'run', return_value=failing('Uncaught exception: Error: Sqlite query rows_read limit exceeded')):
+            with self.assertRaises(cloud.CloudRequestError) as limit:
+                cloud.invoke('audit')
+        self.assertEqual(str(limit.exception), 'Cloud run failed (status 400, code 400); operation audit; '
+                         'platform said: Uncaught exception: Error: Sqlite query rows_read limit exceeded; private details withheld')
+        for limit_text in ('Too many subrequests', 'Uncaught exception: Error: Exceeded CPU time limit'):
+            with patch.object(cloud, 'environment', return_value=env), patch.object(cloud, 'pace'), \
+                 patch.object(cloud.subprocess, 'run', return_value=failing(limit_text)):
+                with self.assertRaises(cloud.CloudRequestError) as shown:
+                    cloud.invoke('notify_batch', limit=10)
+            self.assertIn('operation notify_batch; platform said: ' + limit_text, str(shown.exception))
+        for reason in ('Error: user 340780041 not found', "Cannot read properties of undefined (reading 'x')",
+                       'Error: Unexpected token "Повар"', 'x' * 300, 'private payload', 'Error: Invalid vacancy card',
+                       'Error: limit for Ivan Petrov 12'):
+            with patch.object(cloud, 'environment', return_value=env), patch.object(cloud, 'pace'), \
+                 patch.object(cloud.subprocess, 'run', return_value=failing(reason)):
+                with self.assertRaises(cloud.CloudRequestError) as other:
+                    cloud.invoke('notify', user_id=1)
+            self.assertEqual(str(other.exception), 'Cloud run failed (status 400, code 400); private details withheld')
+
+    def test_admin_diagnostic_line_is_shown_only_in_its_redacted_shape(self):
+        def failing(reason):
+            output = json.dumps({'ok': False, 'status': 400, 'code': 400, 'reason': reason})
+            return subprocess.CompletedProcess([], 1, stdout=output, stderr='')
+        env = {'TGCLOUD_TOKEN': 'app8802394224:synthetic_never_real'}
+        line = 'diag op=audit calls=117 rows=16240 Error: Sqlite query rows_read limit exceeded (max #)'
+        with patch.object(cloud, 'environment', return_value=env), patch.object(cloud, 'pace'), \
+             patch.object(cloud.subprocess, 'run', return_value=failing('Uncaught exception: Error: ' + line)):
+            with self.assertRaises(cloud.CloudRequestError) as shown:
+                cloud.invoke('audit')
+        self.assertIn('operation audit; ' + line + '; private details withheld', str(shown.exception))
+        for reason in ('diag op=audit calls=1 rows=2 Error: user 340780041', 'diag op=audit calls=1 rows=2 Error: "Повар"',
+                       'diag op=audit calls=1 rows=2 Error: Повар', 'diag op=Audit calls=1 rows=2 Error: x'):
+            with patch.object(cloud, 'environment', return_value=env), patch.object(cloud, 'pace'), \
+                 patch.object(cloud.subprocess, 'run', return_value=failing(reason)):
+                with self.assertRaises(cloud.CloudRequestError) as hidden:
+                    cloud.invoke('audit')
+            self.assertEqual(str(hidden.exception), 'Cloud run failed (status 400, code 400); private details withheld')
+
     def test_queue_read_uses_fixed_repository_and_never_logs_error_body_or_token(self):
         env=dict(self.env,GITHUB_REPOSITORY='AngryVirus/serbia-jobs-bot',GITHUB_TOKEN='synthetic_never_real')
         with patch.object(cloud,'urlopen',side_effect=OSError('private response and credential')):

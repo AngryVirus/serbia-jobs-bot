@@ -128,10 +128,27 @@ def failure_reason(command, fields, output):
     redacts access tokens and truncates the text.
     """
     args = fields.get('args')
-    if command != 'run' or not isinstance(args, dict) or not str(args.get('operation', '')).startswith('backup_'):
+    if command != 'run' or not isinstance(args, dict):
         return ''
+    operation = str(args.get('operation', ''))
     text = re.sub(r'[\x00-\x1f\x7f]+', ' ', str(output.get('reason') or '')).strip()[:200]
-    return f'; platform said: {text}' if text else ''
+    if operation.startswith('backup_'):
+        return f'; platform said: {text}' if text else ''
+    # The admin endpoint itself reports "diag op=… calls=N rows=N Class: text" with
+    # digits, quoted values and non-ASCII characters already removed from the text.
+    diag = re.fullmatch(r'(?:Uncaught exception: )?(?:Error: )?(diag op=[a-z_]{1,40} calls=\d{1,7} rows=\d{1,9} '
+                        r'[A-Za-z]{1,30}: [^0-9"\'`\x00-\x1f\x7f-\uffff]{0,120})', text)
+    if re.fullmatch(r'[a-z_]{1,40}', operation) and diag:
+        return f'; operation {operation}; {diag.group(1)}'
+    # Other operations name only their static operation and the platform's own
+    # resource-limit wording, such as "Sqlite query rows_read limit exceeded" or
+    # "Too many subrequests": letters, spaces and underscores only, and a limit
+    # keyword. Any other text could carry data and stays withheld.
+    plain = re.fullmatch(r'(?:Uncaught exception: )?(?:[A-Za-z]{0,20}Error: )?([A-Za-z_]{1,30}(?: [A-Za-z_]{1,30}){0,7})', text)
+    if re.fullmatch(r'[a-z_]{1,40}', operation) and plain and re.search(
+            r'\b(?:limit|limits|exceeded|too many|timeout|timed out|memory|cpu)\b', plain.group(1), re.IGNORECASE):
+        return f'; operation {operation}; platform said: {text}'
+    return ''
 
 
 def call(command, **fields):

@@ -190,15 +190,16 @@ export class Store {
     const moderation=(await this.records('moderation')).filter(r=>r.blocked);
     const blocked=new Set(moderation.flatMap(r=>r.ids)),closed=new Set(moderation.filter(r=>r.reason==='manual_closed').flatMap(r=>r.ids));
     // Bound each SDK database response: the growing catalog can exceed the
-    // platform's response size even though the isolate can process all jobs.
-    const rows=[]; let before=Number.MAX_SAFE_INTEGER;
+    // platform's response size. Each page is parsed and its raw JSON dropped
+    // before the next is read: holding every raw payload next to the parsed
+    // catalogue (about 18 MB of text at 8 000 jobs) exceeded the isolate's memory.
+    const jobs=[]; let before=Number.MAX_SAFE_INTEGER;
     while(true) {
       const page=await this.db.all('SELECT id,payload FROM sjc_jobs WHERE id<:before ORDER BY id DESC LIMIT 100',{':before':before});
-      rows.push(...page);
+      for(const r of page) jobs.push({ ...JSON.parse(r.payload), id: r.id, ...(blocked.has(r.id) ? { _moderated: true } : {}),...(closed.has(r.id)?{_manual_closed:true}:{}) });
       if(page.length<100) break;
       before=page[page.length-1].id;
     }
-    const jobs=rows.map(r => ({ ...JSON.parse(r.payload), id: r.id, ...(blocked.has(r.id) ? { _moderated: true } : {}),...(closed.has(r.id)?{_manual_closed:true}:{}) }));
     await this.decorateJobs(jobs);
     return jobs.sort((a,b) => (Date.parse(b.created_at) - Date.parse(a.created_at) || b.id-a.id));
   }
