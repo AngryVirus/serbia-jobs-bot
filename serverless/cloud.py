@@ -135,10 +135,12 @@ def failure_reason(command, fields, output):
     if operation.startswith('backup_'):
         return f'; platform said: {text}' if text else ''
     # Other operations name only their static operation and the platform's own
-    # limit wording, such as "Sqlite query rows_read limit exceeded". Any other
-    # text could carry data and stays withheld.
-    if re.fullmatch(r'[a-z_]{1,40}', operation) and re.fullmatch(
-            r'(?:Uncaught exception: )?(?:Error: )?(?:Sqlite query [a-z_]{1,30}|[A-Za-z]{1,20}(?: [A-Za-z]{1,20}){0,3}) limit exceeded', text):
+    # resource-limit wording, such as "Sqlite query rows_read limit exceeded" or
+    # "Too many subrequests": letters, spaces and underscores only, and a limit
+    # keyword. Any other text could carry data and stays withheld.
+    plain = re.fullmatch(r'(?:Uncaught exception: )?(?:[A-Za-z]{0,20}Error: )?([A-Za-z_]{1,30}(?: [A-Za-z_]{1,30}){0,7})', text)
+    if re.fullmatch(r'[a-z_]{1,40}', operation) and plain and re.search(
+            r'\b(?:limit|limits|exceeded|too many|timeout|timed out|memory|cpu)\b', plain.group(1), re.IGNORECASE):
         return f'; operation {operation}; platform said: {text}'
     return ''
 

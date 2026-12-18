@@ -83,8 +83,15 @@ class CoordinationTests(unittest.TestCase):
                 cloud.invoke('audit')
         self.assertEqual(str(limit.exception), 'Cloud run failed (status 400, code 400); operation audit; '
                          'platform said: Uncaught exception: Error: Sqlite query rows_read limit exceeded; private details withheld')
+        for limit_text in ('Too many subrequests', 'Uncaught exception: Error: Exceeded CPU time limit'):
+            with patch.object(cloud, 'environment', return_value=env), patch.object(cloud, 'pace'), \
+                 patch.object(cloud.subprocess, 'run', return_value=failing(limit_text)):
+                with self.assertRaises(cloud.CloudRequestError) as shown:
+                    cloud.invoke('notify_batch', limit=10)
+            self.assertIn('operation notify_batch; platform said: ' + limit_text, str(shown.exception))
         for reason in ('Error: user 340780041 not found', "Cannot read properties of undefined (reading 'x')",
-                       'Error: Unexpected token "Повар"', 'x' * 300):
+                       'Error: Unexpected token "Повар"', 'x' * 300, 'private payload', 'Error: Invalid vacancy card',
+                       'Error: limit for Ivan Petrov 12'):
             with patch.object(cloud, 'environment', return_value=env), patch.object(cloud, 'pace'), \
                  patch.object(cloud.subprocess, 'run', return_value=failing(reason)):
                 with self.assertRaises(cloud.CloudRequestError) as other:
