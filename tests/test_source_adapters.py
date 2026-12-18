@@ -82,7 +82,8 @@ class PageAdapterTests(unittest.TestCase):
         self.assertIsNone(job.published_at)
         self.assertEqual(job.languages, [])
         self.assertNotIn('footer', job.description)
-        self.assertTrue(matches(asdict(job), dict(default_settings(), residence_permit=['yes'])))
+        # Fixed clock before the 08/12/26 deadline: the test must not depend on today's date.
+        self.assertTrue(matches(asdict(job), dict(default_settings(), residence_permit=['yes']), now=datetime(2026, 12, 1, tzinfo=timezone.utc)))
         self.assertEqual(extract_jobs(SOURCES['startit'], '<h1>AWS</h1><p>Other jobs</p>', STARTIT_URL), [])
 
     def test_bulevar_keeps_job_body_hourly_pay_and_application_conditions(self):
