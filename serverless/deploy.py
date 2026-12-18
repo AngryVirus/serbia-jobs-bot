@@ -5,10 +5,10 @@ from pathlib import Path
 import sys
 from cloud import call, cli, invoke, routing_identity
 
-# Predecessor: the modules committed at 6a9adf4 (#62), deployed by a successful run. Confirm with a read-only
-# `check` that this is the deployed revision before running `deploy`.
-# A later release must explicitly review and update its predecessor digest.
-PREVIOUS_DIGEST = 'afaf715b7f0f616965656925ba927a51dc341e39d70b116500ff64696a3416a3'  # pragma: allowlist secret
+# Predecessor: the modules on main at aff9a17 (#70), deployed by a successful run on 2026-12-18
+# (its log printed this digest). Confirm with a read-only `check` that this is the deployed revision
+# before running `deploy`. A later release must explicitly review and update its predecessor digest.
+PREVIOUS_DIGEST = '93d9963be0b8a9354113c09b316184f4bb05f77250747f503c9e712553edb128'  # pragma: allowlist secret
 
 
 def digest(modules):
