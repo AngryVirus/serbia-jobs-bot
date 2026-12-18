@@ -79,6 +79,13 @@ def main():
     if args.action == 'check':
         routing = call('routing')
         print(json.dumps({'runtime_ready': init['ready'], 'active': init['active'], 'sources': init['sources'], 'counts': init['counts'], 'webhook_host': urlsplit(routing.get('url','')).hostname, 'webhook_in_sync': routing.get('in_sync')}, ensure_ascii=False))
+        # Read-only catalogue timing by size; a stopped size ends the probe, not the check.
+        for size in (1000, 2000, 4000, 0):
+            try:
+                print('Catalog probe', json.dumps(invoke('catalog_probe', limit=size), sort_keys=True), flush=True)
+            except (RuntimeError, ValueError, OSError) as error:
+                print('Catalog probe', size or 'all', 'stopped:', error, flush=True)
+                break
         return
     if args.action == 'preview':
         invoke('owner_preview'); print('Preview sent to the owner'); return

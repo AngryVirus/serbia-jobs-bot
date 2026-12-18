@@ -209,6 +209,23 @@ export async function administer(input, ctx, deps) {
     }
     return { records: jobs.length, unique: groups.length, duplicates: jobs.length-groups.length, visible: visible.length, elapsed_ms: Date.now()-start };
   }
+  // Read-only timing of each stage of a catalogue read over the newest N rows
+  // (0 = all). Separate calls per size still report the smaller sizes if the
+  // platform stops a larger one.
+  if(op==='catalog_probe') {
+    const limit=[1000,2000,4000,0].includes(input.limit)?input.limit||Number.MAX_SAFE_INTEGER:1000, result={limit:input.limit||'all'};
+    let started=Date.now(),before=Number.MAX_SAFE_INTEGER,pages=0;const rows=[];
+    while(rows.length<limit){
+      const page=await store.db.all('SELECT id,payload FROM sjc_jobs WHERE id<:before ORDER BY id DESC LIMIT 100',{':before':before});pages++;
+      rows.push(...page.slice(0,limit-rows.length));if(page.length<100)break;before=page[page.length-1].id;
+    }
+    result.rows=rows.length;result.pages=pages;result.payload_kb=Math.round(rows.reduce((n,r)=>n+r.payload.length,0)/1024);result.read_ms=Date.now()-started;
+    started=Date.now();const jobs=rows.map(r=>({...JSON.parse(r.payload),id:r.id}));result.parse_ms=Date.now()-started;
+    started=Date.now();await store.decorateJobs(jobs);result.decorate_ms=Date.now()-started;
+    started=Date.now();const groups=groupJobs(jobs);result.group_ms=Date.now()-started;result.groups=groups.length;
+    started=Date.now();result.visible=visibleJobs(groups,settings()).length;result.visible_ms=Date.now()-started;
+    return result;
+  }
   if(op==='operations_check') {
     const section=input.section||'all';
     assert(['all','owner','analytics','personal','staff'].includes(section),'Unknown operations section');
