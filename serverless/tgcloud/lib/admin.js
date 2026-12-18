@@ -8,7 +8,7 @@ import { renderImage } from './image-renderer.js';
 import { sourceHistory, analyticsPanel, freshness, successfulCollection, deliveryForbidden, SUBSCRIBED_SQL } from './analytics.js';
 import { backupOperation } from './backup.js';
 import { healthTick } from './health.js';
-import { Store, TABLES, assert, positive } from './store.js';
+import { Store, TABLES, assert, positive, clearCatalogRows } from './store.js';
 import { settings, contains, belgradeDay, validUrl } from './filters.js';
 import { groupJobs, visibleJobs, hiddenGroups } from './catalog.js';
 import { notificationPlans, savedSearches } from './searches.js';
@@ -247,6 +247,7 @@ export async function administer(input, ctx, deps) {
   if (op === 'reset_stage') {
     assert(!await store.meta('active') && !await store.meta('ever_active'), 'Cannot erase an activated bot');
     for (const table of ['sjc_users','sjc_jobs','sjc_deliveries','sjc_records']) await deps.db.run(`DELETE FROM ${table}`);
+    clearCatalogRows(deps.db);
     await store.setMeta('migration', { state: 'importing' });
     return { reset: true };
   }

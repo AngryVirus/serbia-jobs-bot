@@ -21,6 +21,15 @@ const SCHEMA = [
 ];
 export function assert(value, message) { if (!value) throw new Error(message); }
 export const positive = x => Number.isSafeInteger(x) && x > 0;
+// Every tap used to read the whole catalogue again: one SDK round trip per page
+// of 100 vacancies, so ~100 sequential calls per tap at 6 000 vacancies. Raw rows
+// are kept per database handle for a short time. Writes through this module clear
+// them at once; the generation counter stops a read that started before a write
+// from storing its older rows afterwards. Other isolates see changes within the TTL.
+export const CATALOG_ROWS_TTL_MS = 15000;
+const catalogRowCache = new WeakMap();
+const catalogCache = db => { let cache = catalogRowCache.get(db); if (!cache) catalogRowCache.set(db, cache = { rows: null, at: 0, generation: 0 }); return cache; };
+export function clearCatalogRows(db) { const cache = catalogCache(db); cache.rows = null; cache.generation++; }
 export class Store {
   constructor(db) { this.db = db; }
   async init() {
@@ -155,6 +164,7 @@ export class Store {
       if(rows.length<page){exhausted=true;break;}
       after=rows.at(-1).id;
     }
+    if(updated)clearCatalogRows(this.db);
     // A row rewritten concurrently already carries a fresh fingerprint, but it is
     // re-checked on the next tick before the catalogue is declared complete.
     const done=exhausted&&missed===0;
@@ -191,16 +201,22 @@ export class Store {
     const blocked=new Set(moderation.flatMap(r=>r.ids)),closed=new Set(moderation.filter(r=>r.reason==='manual_closed').flatMap(r=>r.ids));
     // Bound each SDK database response: the growing catalog can exceed the
     // platform's response size even though the isolate can process all jobs.
-    const rows=[]; let before=Number.MAX_SAFE_INTEGER;
-    while(true) {
-      const page=await this.db.all('SELECT id,payload FROM sjc_jobs WHERE id<:before ORDER BY id DESC LIMIT 100',{':before':before});
-      rows.push(...page);
-      if(page.length<100) break;
-      before=page[page.length-1].id;
-    }
-    const jobs=rows.map(r => ({ ...JSON.parse(r.payload), id: r.id, ...(blocked.has(r.id) ? { _moderated: true } : {}),...(closed.has(r.id)?{_manual_closed:true}:{}) }));
+    const jobs=(await this.catalogRows()).map(r => ({ ...JSON.parse(r.payload), id: r.id, ...(blocked.has(r.id) ? { _moderated: true } : {}),...(closed.has(r.id)?{_manual_closed:true}:{}) }));
     await this.decorateJobs(jobs);
     return jobs.sort((a,b) => (Date.parse(b.created_at) - Date.parse(a.created_at) || b.id-a.id));
+  }
+  async catalogRows() {
+    const cache = catalogCache(this.db);
+    if (cache.rows && Date.now() - cache.at < CATALOG_ROWS_TTL_MS) return cache.rows;
+    const generation = cache.generation, rows = []; let before = Number.MAX_SAFE_INTEGER;
+    while (true) {
+      const page = await this.db.all('SELECT id,payload FROM sjc_jobs WHERE id<:before ORDER BY id DESC LIMIT 100', { ':before': before });
+      rows.push(...page);
+      if (page.length < 100) break;
+      before = page[page.length - 1].id;
+    }
+    if (cache.generation === generation) { cache.rows = rows; cache.at = Date.now(); }
+    return rows;
   }
   async decorateJobs(jobs){
     const keys=[...new Set(jobs.map(j=>availabilityTarget(j).key))],states=new Map(),baseline=await this.meta('availability_started_at');
@@ -271,6 +287,7 @@ export class Store {
       job._withdrawn_at = new Date().toISOString(); job.updated_at = job._withdrawn_at;
       job._cloud.quality = { version: 1, reason: 'closed' };
       await this.db.run('UPDATE sjc_jobs SET payload=:payload WHERE source_key=:key AND payload=:old', { ':key': JSON.stringify([source,url]), ':old': row.payload, ':payload': JSON.stringify(job) });
+      clearCatalogRows(this.db);
       await this.record('availability',availabilityTarget(job).key,{state:'closed',reason:'publisher_notice',checked_at:Date.now(),next_at:Date.now()+7*86400000});
     }
   }
@@ -281,7 +298,9 @@ export class Store {
     if (['title','description','updated_at','_withdrawn_at'].some(k => (job[k] ?? null) !== (row[k] ?? null))) return false;
     assert(row._cloud?.version===1,'Invalid derived facts');
     job._cloud={...row._cloud};
-    return (await this.db.run('UPDATE sjc_jobs SET payload=:payload WHERE id=:id AND payload=:old', { ':id': row.id, ':old': saved.payload, ':payload': JSON.stringify(job) })).rowsAffected === 1;
+    const written = (await this.db.run('UPDATE sjc_jobs SET payload=:payload WHERE id=:id AND payload=:old', { ':id': row.id, ':old': saved.payload, ':payload': JSON.stringify(job) })).rowsAffected === 1;
+    if (written) clearCatalogRows(this.db);
+    return written;
   }
   async job(id) { const row = await this.db.get('SELECT id,payload FROM sjc_jobs WHERE id=:id', { ':id': id });if(!row)return null;const jobs=[{...JSON.parse(row.payload),id:row.id}];await this.decorateJobs(jobs);return jobs[0]; }
   async latest() { return (await this.db.get('SELECT COALESCE(MAX(id),0) AS id FROM sjc_jobs')).id; }
@@ -291,6 +310,7 @@ export class Store {
     if (migration) {
       assert(positive(job.id), 'Invalid job ID');
       await this.db.run('INSERT INTO sjc_jobs(id,source_key,payload) VALUES(:id,:key,:payload)', { ':id': job.id, ':key': key, ':payload': JSON.stringify(job) });
+      clearCatalogRows(this.db);
       return true;
     }
     const old = await this.db.get('SELECT payload FROM sjc_jobs WHERE source_key=:key', { ':key': key });
@@ -308,6 +328,7 @@ export class Store {
     job._dedupe=bodyFacts(job.description);
     if (old) await this.db.run('UPDATE sjc_jobs SET payload=:payload WHERE source_key=:key', { ':key': key, ':payload': JSON.stringify(job) });
     else await this.db.run('INSERT INTO sjc_jobs(source_key,payload) VALUES(:key,:payload)', { ':key': key, ':payload': JSON.stringify(job) });
+    clearCatalogRows(this.db);
     const target=availabilityTarget(job);
     if(raw._cloud?.quality?.reason==='closed'||raw._cloud?.expires_ms!=null&&raw._cloud.expires_ms<=Date.now())await this.record('availability',target.key,{state:'closed',reason:raw._cloud?.quality?.reason==='closed'?'publisher_notice':'expired',checked_at:Date.now(),next_at:Date.now()+7*86400000});
     else if(!/^(tg_|telegram_)/.test(job.source)&&!raw._cloud?.quality?.reason){
