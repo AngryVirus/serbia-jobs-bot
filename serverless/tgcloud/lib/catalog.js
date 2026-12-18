@@ -141,7 +141,8 @@ export const includesId = (group, id) => group.members.some(j => j.id === id);
 export function slimJob(j) {
   j._dedupe = body(j); j._links = applicationLinks(j); j._original = publisherOriginal(j);
   j._description_length = String(j.description || '').length; j._slim = true;
-  delete j.description;
+  // Cleared, not deleted: delete turns the object into a slower, larger dictionary.
+  j.description = undefined;
   return j;
 }
 export const decorate = (group, job) => {
