@@ -124,7 +124,7 @@ export async function notifyReports(store, api) {
 
 export async function complaint(bot, id, reason, index=-1, mode='s', context=null) {
   if(context && !discoverySession(bot.s,context))return expiredDiscovery(bot);
-  const group = groupJobs(await bot.store.jobs()).find(g => includesId(g,id));
+  const group = await bot.store.hydrate(groupJobs(await bot.store.jobs()).find(g => includesId(g,id)));
   if (!group) return bot.panel('Объявление больше не найдено.');
   const token=context || null;
   const back=token?`discover:${token}:${id}:${index}:show:${mode}`:index===-1 ? `job:${id}:${mode.startsWith('r')?'ru_':''}${mode.endsWith('f')?'full':'short'}` : `view:${id}:${index}:show:${mode}`;
@@ -224,6 +224,7 @@ export async function ownerRoute(bot, action, prepared = null) {
     const groups=data.groups.filter(g=>blocked ? g.members.some(j=>j._moderated) : g.members.some(j=>reported.has(j.id)));
     const index=m[1]==='review'?groups.findIndex(g=>includesId(g,Number(m[2]))):Math.min(Number(m[2]),Math.max(0,groups.length-1)), group=groups[index];
     if(!group) return bot.panel(blocked?'Снятых с выдачи вакансий нет.':'Новых жалоб нет.',OWNER_BACK);
+    await bot.store.hydrate(group);
     const summary=await reportSummary(bot.store,group);
     const purpose=blocked?'Вакансии, снятые владельцем из общей выдачи. Можно вернуть после проверки.':'Проверьте жалобы: оставьте вакансию или снимите её из общей выдачи.';
     group.members[0]._rating=await ratingSummary(bot.store,group.members.map(j=>j.id));

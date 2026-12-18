@@ -14,7 +14,7 @@ export async function closeVacancy(bot,token){
  if(previous)return {already:true};
  const draft=(await bot.store.user(bot.uid))?.settings?.vacancy_close_draft;
  if(!draft||draft.token!==token||draft.expires<=Date.now())return false;
- const group=groupJobs(await bot.store.jobs()).find(g=>includesId(g,draft.id));
+ const group=await bot.store.hydrate(groupJobs(await bot.store.jobs()).find(g=>includesId(g,draft.id)));
  if(!group||group.members.some(j=>j._moderated))return false;
  const ids=group.members.map(j=>j.id),id=Math.min(...ids),at=new Date().toISOString(),title=group.members[0].title;
  const rows=[{kind:'moderation',key:String(id),payload:JSON.stringify({ids,blocked:true,reason:'manual_closed',closed_by:bot.uid,version:token,updated_at:at})},
@@ -38,7 +38,7 @@ export async function vacancyModerationRoute(bot,action){
  }
  match=/^admin:close:([1-9]\d{0,15}):(-1|\d{1,7}):(s|f|rs|rf)(?::([a-z0-9]{8}))?$/.exec(action);
  if(!match||!Number.isSafeInteger(Number(match[1]))||Number(match[2])>1000000)return bot.panel('Откройте действия с вакансией заново.',BACK);
- const id=Number(match[1]),group=groupJobs(await bot.store.jobs()).find(g=>includesId(g,id));
+ const id=Number(match[1]),group=await bot.store.hydrate(groupJobs(await bot.store.jobs()).find(g=>includesId(g,id)));
  if(!group||group.members.some(j=>j._moderated))return bot.panel('Вакансия уже недоступна или снята с выдачи.',BACK);
  const back=match[4]?`discover:${match[4]}:${id}:${match[2]}:show:${match[3]}`:match[2]==='-1'?`job:${id}:${match[3].startsWith('r')?'ru_':''}${match[3].endsWith('f')?'full':'short'}`:`view:${id}:${match[2]}:show:${match[3]}`;
  const draft={id,token:nonce().slice(-12),expires:Date.now()+600000};await bot.patch({vacancy_close_draft:draft});

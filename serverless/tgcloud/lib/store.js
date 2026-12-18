@@ -1,5 +1,5 @@
-import { defaults, settings } from './filters.js';
-import { availabilityTarget, bodyFacts, DEDUPE_VERSION } from './catalog.js';
+import { defaults, settings, mayMatch } from './filters.js';
+import { availabilityTarget, bodyFacts, DEDUPE_VERSION, slimJob } from './catalog.js';
 import { sourceEnabled } from './source-policy.js';
 export const TABLES = ['users', 'jobs', 'deliveries', 'favorites', 'source_status'];
 const SCHEMA = [
@@ -186,7 +186,7 @@ export class Store {
     await this.db.run('DELETE FROM sjc_users WHERE id=:id', { ':id': uid });
     return true;
   }
-  async jobs() {
+  async jobs({ slim = true } = {}) {
     const moderation=(await this.records('moderation')).filter(r=>r.blocked);
     const blocked=new Set(moderation.flatMap(r=>r.ids)),closed=new Set(moderation.filter(r=>r.reason==='manual_closed').flatMap(r=>r.ids));
     // Bound each SDK database response: the growing catalog can exceed the
@@ -201,6 +201,8 @@ export class Store {
       before=page[page.length-1].id;
     }
     await this.decorateJobs(jobs);
+    const now=Date.now();
+    if(slim) for(const job of jobs) if(!mayMatch(job,now)) slimJob(job);
     return jobs.sort((a,b) => (Date.parse(b.created_at) - Date.parse(a.created_at) || b.id-a.id));
   }
   async decorateJobs(jobs){
@@ -283,6 +285,16 @@ export class Store {
     assert(row._cloud?.version===1,'Invalid derived facts');
     job._cloud={...row._cloud};
     return (await this.db.run('UPDATE sjc_jobs SET payload=:payload WHERE id=:id AND payload=:old', { ':id': row.id, ':old': saved.payload, ':payload': JSON.stringify(job) })).rowsAffected === 1;
+  }
+  // Reads back the description of a group's slim members before a card is shown.
+  async hydrate(group) {
+    const slim=group?.members.filter(j=>j._slim)||[];
+    for(let i=0;i<slim.length;i+=50){
+      const part=slim.slice(i,i+50),rows=await this.db.all("SELECT id,json_extract(payload,'$.description') AS description FROM sjc_jobs WHERE id IN (SELECT value FROM json_each(:ids))",{':ids':JSON.stringify(part.map(j=>j.id))});
+      const text=new Map(rows.map(r=>[r.id,r.description]));
+      for(const j of part){if(text.get(j.id)!=null)j.description=text.get(j.id);for(const k of ['_slim','_links','_original','_description_length'])delete j[k];}
+    }
+    return group;
   }
   async job(id) { const row = await this.db.get('SELECT id,payload FROM sjc_jobs WHERE id=:id', { ':id': id });if(!row)return null;const jobs=[{...JSON.parse(row.payload),id:row.id}];await this.decorateJobs(jobs);return jobs[0]; }
   async latest() { return (await this.db.get('SELECT COALESCE(MAX(id),0) AS id FROM sjc_jobs')).id; }

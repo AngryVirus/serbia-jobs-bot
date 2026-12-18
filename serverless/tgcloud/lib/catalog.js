@@ -45,6 +45,7 @@ export function bodyFacts(description) {
   return { v: DEDUPE_VERSION, n: typeof description === 'string' ? description.length : -1, l: body.length, k: fingerprint(body) };
 }
 function body(j) {
+  if (j._slim) return j._dedupe;
   const d = j._dedupe;
   return d && d.v === DEDUPE_VERSION && typeof j.description === 'string' && d.n === j.description.length && Number.isSafeInteger(d.l) && typeof d.k === 'string' ? d : bodyFacts(j.description);
 }
@@ -72,6 +73,7 @@ function sameContent(a, b) {
   return Boolean(a.company && a.company === b.company || a.contacts.some(x => b.contacts.includes(x)) || a.city && a.city === b.city && a.bodyLength >= 300);
 }
 function applicationLinks(j) {
+  if (j._slim) return j._links;
   // Only explicit vacancy links, never a shared employer homepage/profile.
   return [...String(j.description || '').matchAll(/https?:\/\/[^\s<>"']+/gi)].map(m => canonicalUrl(m[0].replace(/[).,;!?]+$/, '')))
     .filter(url => /^(?:ovdejobs\.com\/(?:.*[?&]p=\d+|(?:job|jobs)\/[^?]+)|radim\.rs\/jobs\/[^?]+|(?:poslovi\.)?infostud\.com\/posao\/[^?]+|klikdoposla\.com\/oglasi\/\d+[^?]*|t\.me\/[^/]+\/\d+)(?:\?.*)?$/.test(url));
@@ -80,6 +82,7 @@ function applicationLinks(j) {
 // Verified publisher templates link to one exact vacancy, even when the
 // Telegram teaser uses a shorter title, salary or city than the website.
 export function publisherOriginal(j) {
+  if (j._slim) return j._original;
   const publishers = { tg_radim_serbia: ['t.me/radim_serbia/', /^radim\.rs\/jobs\/[^/?#]+(?:\?.*)?$/],
     tg_rabotavserbii: ['t.me/rabotavserbii/', /^ovdejobs\.com\/(?:jobs\/[^/?#]+|\?p=\d+)$/] };
   const rule = publishers[j.source];
@@ -131,6 +134,16 @@ export function groupJobs(jobs) {
   return [...groups.values()].map(members => ({ id: Math.min(...members.map(j => j.id)), members }));
 }
 export const includesId = (group, id) => group.members.some(j => j.id === id);
+// A record that can match no search keeps only what grouping, visibility and
+// lists need; its description (most of the catalogue's memory) is dropped and
+// Store.hydrate() reads it back before a card is shown. Facts are computed from
+// the full text first, so grouping and duplicates are unchanged.
+export function slimJob(j) {
+  j._dedupe = body(j); j._links = applicationLinks(j); j._original = publisherOriginal(j);
+  j._description_length = String(j.description || '').length; j._slim = true;
+  delete j.description;
+  return j;
+}
 export const decorate = (group, job) => {
   const sources = new Map();
   for (const member of [job, ...group.members]) {
@@ -165,7 +178,8 @@ export function visibleJobs(groups, s, now = Date.now()) {
   }
   return result;
 }
-const quality = j => Math.min(String(j.description || '').length, 3000) + (j.contacts?.length ? 500 : 0) + (j._cloud?.address ? 300 : 0);
+export const descriptionLength = j => j._slim ? j._description_length : String(j.description || '').length;
+const quality = j => Math.min(descriptionLength(j), 3000) + (j.contacts?.length ? 500 : 0) + (j._cloud?.address ? 300 : 0);
 export function hiddenGroups(groups, s) {
   const ids = hidden(s), result = [];
   for (const group of groups) if (group.members.some(j => ids.has(j.id))) {

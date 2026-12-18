@@ -130,7 +130,7 @@ export class Bot {
     const m = /^(job|hide|restore):([1-9]\d*)(?::(full|short|ru_full|ru_short|\d+))?$/.exec(action);
     if (!m || !positive(Number(m[2]))) return this.home();
     const [,kind,rawId,arg] = m, id = Number(rawId), ids = hidden(this.s);
-    const group = groupJobs(await this.store.jobs()).find(g => includesId(g, id));
+    const group = await this.store.hydrate(groupJobs(await this.store.jobs()).find(g => includesId(g, id)));
     if (kind === 'restore') {
       if (arg !== undefined && !/^\d+$/.test(arg)) return this.home();
       for (const member of group?.members || [{ id }]) ids.delete(member.id); await this.patchInput({ hidden_jobs: [...ids] });
@@ -188,7 +188,7 @@ export class Bot {
     if(action.startsWith('ratings:'))return ratingRoute(this,action);
     if (action === 'admin' || action.startsWith('admin:')) return staffRoute(this,action);
     if ((m = /^actions:([1-9]\d*):(-1|\d+):(s|f|rs|rf)(?::(problem))?$/.exec(action)) && positive(Number(m[1])) && Number(m[2])<=1000000) {
-      const group=groupJobs(await this.store.jobs()).find(g=>includesId(g,Number(m[1]))),j=group&&decorate(group,group.members.find(j=>j.id===Number(m[1])));
+      const group=await this.store.hydrate(groupJobs(await this.store.jobs()).find(g=>includesId(g,Number(m[1])))),j=group&&decorate(group,group.members.find(j=>j.id===Number(m[1])));
       return j ? this.panel(...cardActions(j,Number(m[2]),m[3],null,await hasFavorite(this,j),m[4]==='problem',rank(await accessRole(this))>=2&&!group.members.some(j=>j._moderated))) : this.panel('Вакансия больше не найдена.');
     }
     if ((m = /^report:([1-9]\d*):(choose|not_job|duplicate|outdated):(-1|\d+):(s|f|rs|rf)(?::([a-z0-9]{8}))?$/.exec(action)) && positive(Number(m[1])) && Number(m[3])<=1000000) return complaint(this,Number(m[1]),m[2]==='choose'?null:m[2],Number(m[3]),m[4],m[5]);

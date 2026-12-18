@@ -1,5 +1,5 @@
 import { defaults, normalize, belgradeOffset } from './filters.js';
-import { groupJobs, visibleJobs, includesId } from './catalog.js';
+import { groupJobs, visibleJobs, includesId, descriptionLength } from './catalog.js';
 import { SOURCE_NAMES } from './config.js';
 import { sourceEnabled } from './source-policy.js';
 import { safe, button, card, links, sourceChoice } from './ui.js';
@@ -94,7 +94,7 @@ export function qualitySummary(jobs,groups=groupJobs(jobs),now=Date.now()) {
  const buckets=new Map();
  for(const g of groups) {
   if(!available.has(g.id))continue;
-  const j=g.members[0];if(!j.company || !j.location || String(j.description||'').length<80)continue;
+  const j=g.members[0];if(!j.company || !j.location || descriptionLength(j)<80)continue;
   const key=[j.title,j.company,j.location].map(normalize).join('|');
   if(!buckets.has(key))buckets.set(key,[]);buckets.get(key).push(g);
  }
@@ -152,7 +152,7 @@ export async function analyticsPanel(bot,action,data) {
  }
  if((m=/^admin:quality:(dupe|dupelinks):([1-9]\d{0,15}):(\d{1,2}):([1-9]\d{0,15})$/.exec(action))) {
   const [,kind,id,page,anchor]=m,back=`admin:quality:duplicates:${page}:${anchor}`;
-  const group=data.groups.find(g=>includesId(g,Number(id)));
+  const group=await bot.store.hydrate(data.groups.find(g=>includesId(g,Number(id))));
   if(!group)return panel('Объявление больше не найдено.',[[button('⬅️ К проверке дублей',back)]]);
   const j=group.members.find(j=>j.id===Number(id))||group.members[0];
   if(kind==='dupelinks')return bot.panel(...sourceChoice(j,`admin:quality:dupe:${id}:${page}:${anchor}`));

@@ -193,6 +193,7 @@ export async function administer(input, ctx, deps) {
       try { const response=await deps.fetch(url); requests.push({status:response.status,ok:response.ok}); return response; }
       catch(error) { requests.push({error:String(error.message || '').slice(0,180)}); throw error; }
     };
+    if(sample)await store.hydrate({members:[sample]});
     const result=sample ? await translatedCard(sample,'rf',fetch,store) : null;
     return {sample_source:sample?.source,requests,failed:result?.failed ?? true,preview:result&&!result.failed?result.text.slice(0,250):null};
   }
@@ -236,10 +237,19 @@ export async function administer(input, ctx, deps) {
     const top=m=>Object.entries(m).sort((a,b)=>b[1]-a[1]).slice(0,15).map(([k,n])=>[k,Math.round(n/1024)]);
     return {rows,kb:top(total),cloud_kb:top(cloud),description_kb:Math.round(desc/1024),over_2000:long,cyrillic};
   }
+  if(op==='catalog_probe' && input.mode==='compare') {
+    // Read-only: the slim catalogue must group, show and search exactly like the full one.
+    const sign=jobs=>{const groups=groupJobs(jobs),out={groups:groups.map(g=>g.id+':'+g.members.map(j=>j.id).sort((a,b)=>a-b).join(',')).sort().join(';')};
+      for(const [name,s] of [['all',{}],['povar',{keywords:['повар']}],['vozac',{keywords:['водитель']}],['it',{keywords:['developer']}],['no_kuhinja',{exclusions:['кухня']}],['beograd',{city:['belgrade']}]])
+        out[name]=visibleJobs(groups,settings(s)).map(j=>j.id+'/'+j._duplicate_ids.join(',')+'/'+j._sources.map(x=>x.source).join(',')).sort().join(';');
+      return out;};
+    const full=sign(await store.jobs({slim:false})),slimmed=await store.jobs(),slim=sign(slimmed);
+    return {rows:slimmed.length,slim_records:slimmed.filter(j=>j._slim).length,equal:Object.fromEntries(Object.keys(full).map(k=>[k,full[k]===slim[k]])),visible:{all:slim.all?slim.all.split(';').length:0,povar:slim.povar?slim.povar.split(';').length:0}};
+  }
   if(op==='catalog_probe' && input.mode==='store') {
     // The real tap path: Store.jobs(), grouping and visibility. copies>1 keeps
     // several catalogues alive at once to show the memory headroom left.
-    const copies=[1,2,3].includes(input.copies)?input.copies:1,held=[];let groups=[];
+    const copies=[1,2,3,4,6].includes(input.copies)?input.copies:1,held=[];let groups=[];
     for(let i=0;i<copies;i++){const jobs=await store.jobs();groups=groupJobs(jobs);held.push(jobs,groups);}
     return {mode:'store',copies,rows:held[0].length,groups:groups.length,visible:visibleJobs(groups,settings()).length};
   }

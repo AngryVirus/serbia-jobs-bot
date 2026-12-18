@@ -9,7 +9,7 @@ const actor=bot=>bot.actor?.id===bot.uid?bot.actor:moderatorSnapshot({id:bot.uid
 const load=async(store,key)=>{const r=await store.db.get("SELECT payload FROM sjc_records WHERE kind='vacancy_review' AND record_key=:key",{':key':key});return r?JSON.parse(r.payload):null;};
 const staffSql=`(:actor=${OWNER_ID} OR (EXISTS(SELECT 1 FROM sjc_records WHERE kind='staff_role' AND record_key=:actor_key AND json_extract(payload,'$.role') IN ('moderator','administrator')) AND NOT EXISTS(SELECT 1 FROM sjc_records WHERE kind='user_ban' AND record_key=:actor_key AND COALESCE(json_extract(payload,'$.active'),1)!=0)))`;
 const entry=(kind,key,value)=>({kind,key,payload:JSON.stringify(value)});
-async function group(bot,id){return groupJobs(await bot.store.jobs()).find(g=>includesId(g,id));}
+async function group(bot,id){return bot.store.hydrate(groupJobs(await bot.store.jobs()).find(g=>includesId(g,id)));}
 const idsOf=g=>g.members.map(j=>j.id);
 const backJob=id=>[[button('↩️ К вакансии',`job:${id}:short`)]];
 

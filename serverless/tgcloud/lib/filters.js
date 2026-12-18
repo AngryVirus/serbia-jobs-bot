@@ -112,11 +112,16 @@ export function belgradeOffset(ms) {
 export const belgradeDay = ms => Math.floor((ms + belgradeOffset(ms)) / 86400000);
 export const validUrl = url => typeof url === 'string' && url.length <= 2048 && /^https?:\/\/[^\s/@<>"\\]+\/[^\s<>"\\]+$/i.test(url);
 export const contactable = j => validUrl(j.url) || Boolean(j.contacts?.length);
-export function matches(j, s, now = Date.now()) {
-  if(!availabilityAllows(j,now))return false;
-  if (!sourceEnabled(j.source)) return false;
+// The part of matches() that no user setting can change. Store.jobs() keeps the
+// full description only for records that pass it, so keep the two in step.
+export function mayMatch(j, now = Date.now()) {
+  if (!availabilityAllows(j, now) || !sourceEnabled(j.source)) return false;
   const f = j._cloud;
-  if (!f || f.quality?.reason || j._moderated || !f.serbia) return false;
+  return Boolean(f && !f.quality?.reason && !j._moderated && f.serbia);
+}
+export function matches(j, s, now = Date.now()) {
+  if (!mayMatch(j, now)) return false;
+  const f = j._cloud;
   if (Number.isSafeInteger(j.id) && j.id > 0 && Array.isArray(s.hidden_jobs) && s.hidden_jobs.includes(j.id)) return false;
   const periods = selected(s, 'freshness'), age = f.published_day == null ? null : belgradeDay(now) - f.published_day;
   if (age !== null && (age < 0 || (!f.date_only && f.published_ms > now))) return false;
