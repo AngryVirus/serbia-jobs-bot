@@ -65,3 +65,20 @@ test('unknown notices and overlapping runners are refused', async () => {
   const held = owner(); assert.ok(await f.store.lock('system_notice', held, 120));
   await assert.rejects(systemNoticeBatch(f.store, api, { id: ID, owner: owner() }), /already running/);
 });
+
+test('the restored notice keeps its text, bold heading and line breaks, and is sent once after the first notice', async () => {
+  const f = await setup(3), sent = [];
+  const api = { async sendMessage(p) { sent.push(p); return { message_id: sent.length }; } };
+  for (const id of [ID, 'restored-2026-12-18', 'restored-2026-12-18']) {
+    let result; do { result = await systemNoticeBatch(f.store, api, { id, owner: owner() }); } while (!result.done);
+  }
+  const restored = sent.filter(p => p.parse_mode === 'HTML');
+  assert.equal(restored.length, 2); // owner and 1001; 1002 blocked and 1003 banned are skipped
+  assert.equal(new Set(restored.map(p => p.chat_id)).size, 2);
+  assert.equal(restored[0].text, '<b>✅ Работоспособность бота восстановлена!</b>\n\n' +
+    'Технические работы завершены, бот снова работает в штатном режиме.\n\n' +
+    'Если вы заметите ошибки, зависания или некорректную работу функций, пожалуйста, сообщите об этом владельцу бота:\n\n' +
+    '≡ Настройки и помощь\n↓\n💬 Помощь\n↓\n✉️ Написать владельцу\n\n' +
+    'Спасибо за терпение и понимание!');
+  assert.ok(!/Реклама/.test(restored[0].text));
+});

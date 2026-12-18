@@ -5,7 +5,7 @@ import time
 import uuid
 from cloud import invoke
 
-NOTICE_ID = 'maintenance-2026-12-18'
+NOTICE_ID = 'restored-2026-12-18'
 
 
 def main():

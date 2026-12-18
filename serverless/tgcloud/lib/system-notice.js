@@ -9,7 +9,15 @@ export const SYSTEM_NOTICES = {
   'maintenance-2026-12-18': '⚠️ Технические работы\n\n' +
     'В работе бота обнаружены ошибки. В настоящее время ведутся работы по их устранению. Возможна некорректная работа функций бота.\n\n' +
     'О восстановлении стабильной работы сообщим дополнительно. Приносим извинения за неудобства!',
+  // HTML only for the bold heading; the rest is escaped plain text.
+  'restored-2026-12-18': { parse_mode: 'HTML', text: '<b>' + escape('✅ Работоспособность бота восстановлена!') + '</b>\n\n' + escape(
+    'Технические работы завершены, бот снова работает в штатном режиме.\n\n' +
+    'Если вы заметите ошибки, зависания или некорректную работу функций, пожалуйста, сообщите об этом владельцу бота:\n\n' +
+    '≡ Настройки и помощь\n↓\n💬 Помощь\n↓\n✉️ Написать владельцу\n\n' +
+    'Спасибо за терпение и понимание!') },
 };
+function escape(text) { return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+const message = id => typeof SYSTEM_NOTICES[id] === 'string' ? { text: SYSTEM_NOTICES[id] } : { ...SYSTEM_NOTICES[id] };
 const BATCH = 25;
 const key = (id, uid) => `${id}:${String(uid).padStart(20, '0')}`;
 
@@ -41,7 +49,7 @@ export async function systemNoticeBatch(store, api, input) {
       if (claimed.rowsAffected !== 1) { counts.already++; cursor = uid; await store.setMeta(cursorKey, cursor); continue; }
       if (skip) { counts.skipped++; cursor = uid; await store.setMeta(cursorKey, cursor); continue; }
       try {
-        await api.sendMessage({ chat_id: uid, text: SYSTEM_NOTICES[id], link_preview_options: { is_disabled: true } });
+        await api.sendMessage({ chat_id: uid, ...message(id), link_preview_options: { is_disabled: true } });
         await receipt(store, id, uid, 'sent'); counts.sent++;
       } catch (error) {
         if (error?.code === 429) {
