@@ -212,6 +212,17 @@ export async function administer(input, ctx, deps) {
   // Read-only timing of each stage of a catalogue read over the newest N rows
   // (0 = all). Separate calls per size still report the smaller sizes if the
   // platform stops a larger one.
+  // stream: parse every page and keep nothing (processor work, little memory);
+  // hold: keep every raw row without parsing (memory of the raw text only).
+  if(op==='catalog_probe' && ['stream','hold'].includes(input.mode)) {
+    let before=Number.MAX_SAFE_INTEGER,pages=0,rows=0,chars=0;const held=[];
+    while(true){
+      const page=await store.db.all('SELECT id,payload FROM sjc_jobs WHERE id<:before ORDER BY id DESC LIMIT 100',{':before':before});pages++;rows+=page.length;
+      for(const row of page){chars+=row.payload.length;if(input.mode==='stream')JSON.parse(row.payload);else held.push(row.payload);}
+      if(page.length<100)break;before=page[page.length-1].id;
+    }
+    return {mode:input.mode,pages,rows,payload_kb:Math.round(chars/1024),held:held.length};
+  }
   if(op==='catalog_probe') {
     const limit=[1000,2000,4000,0].includes(input.limit)?input.limit||Number.MAX_SAFE_INTEGER:1000, result={limit:input.limit||'all'};
     let started=Date.now(),before=Number.MAX_SAFE_INTEGER,pages=0;const rows=[];

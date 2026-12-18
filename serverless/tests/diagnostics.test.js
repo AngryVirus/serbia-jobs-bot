@@ -36,3 +36,16 @@ test('the catalogue probe only reads and reports each stage for a bounded size',
   assert.equal(all.limit, 'all'); assert.equal(all.rows, 250);
   assert.deepEqual(writes, []);
 });
+
+test('stream and hold probes read every row without writing', async () => {
+  const { fixture, job } = await import('./fixtures.js');
+  const { administer } = await import('../tgcloud/lib/admin.js');
+  const f = await fixture();
+  for (let i = 1; i <= 150; i++) await f.store.putJob(job(i, { url: `https://example.com/job/${i}` }), true);
+  const writes = []; const run = f.db.run; f.db.run = (sql, p) => { writes.push(sql); return run(sql, p); };
+  const deps = { db: f.db, api: { ...f.api, async getMe() { return { id: 8802394224, is_bot: true, username: 'SerbiaJobsBot' }; } }, fetch: f.fetch };
+  const stream = await administer({ operation: 'catalog_probe', mode: 'stream' }, { ownerRun: true }, deps);
+  const hold = await administer({ operation: 'catalog_probe', mode: 'hold' }, { ownerRun: true }, deps);
+  assert.deepEqual([stream.rows, stream.pages, stream.held, hold.rows, hold.held], [150, 2, 0, 150, 150]);
+  assert.deepEqual(writes, []);
+});
