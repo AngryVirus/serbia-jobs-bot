@@ -147,6 +147,7 @@ test('summary and detailed refresh reread saved data and show report time withou
     const detail=f.api.edited.at(-1);
     assert.equal(detail.text.startsWith('✅ Отчёт обновлён из сохранённых данных.'),action==='admin:details:refresh');
     assert.match(detail.text,/Подробный отчёт/); assert.match(detail.text,/Каталог: 2 публикаций/);
+    assert.match(detail.text,/Загрузка каталога: около 3 обращений к базе/);
     assert.match(detail.text,/Последний сбор завершён: 2026-07-01 13:00 \(Белград\)/);
     assert(detail.reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='admin:details:refresh'));
   }
