@@ -52,7 +52,7 @@ export async function successfulCollection(store) {
  if(Number.isFinite(Date.parse(heartbeat)))return heartbeat;
  const run=await store.meta('last_collection');
  // Older snapshots have no healthy_sources counter; an explicit zero is never success.
- return !run?.failed && run?.totals?.sources>0 && (run.totals.healthy_sources===undefined || run.totals.healthy_sources>0) ? run.finished_at : null;
+ return !run?.failed && !run?.totals?.budget_stopped && run?.totals?.sources>0 && (run.totals.healthy_sources===undefined || run.totals.healthy_sources>0) ? run.finished_at : null;
 }
 export async function freshness(store,now=Date.now()) {
  const value=await successfulCollection(store);

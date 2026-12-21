@@ -68,6 +68,29 @@ export async function adStatus(bot) {
   return bot.panel(text,[...rows,[button('⬅️ Управление','admin:manage')]]);
 }
 
+// One SQLite statement commits the quota reservation, audience, audit, campaign
+// and current pointer. rowsAffected is 0 when the daily launch limit is already used.
+async function launchCampaign(store,{id,draft,day,requestedAt,limit}) {
+  return store.db.run(`WITH existing AS (
+        SELECT json_extract(payload,'$.uid') AS id,json_extract(payload,'$.created_at') AS created_at
+        FROM sjc_records WHERE kind='ad_target' AND record_key LIKE :prefix
+      ), audience AS (
+        SELECT id,created_at FROM existing UNION ALL
+        SELECT id,json_extract(payload,'$.created_at') AS created_at ${audienceSQL} AND NOT EXISTS(SELECT 1 FROM existing)
+      ), permitted AS (
+        SELECT 1 WHERE EXISTS(SELECT 1 FROM sjc_records WHERE kind='ad_launch' AND record_key=:id)
+        OR (SELECT COUNT(*) FROM sjc_records WHERE kind='ad_launch' AND json_extract(payload,'$.day')=:day)<:limit
+      ), entries(kind,record_key,payload) AS (
+        SELECT 'ad_launch',:id,json_object('day',:day) UNION ALL
+        SELECT 'ad_audit',:audit_key,:audit UNION ALL
+        SELECT 'ad_control','current',json_object('id',:id) UNION ALL
+        SELECT 'ad_target',:id || ':' || printf('%020d',id),json_object('uid',id,'created_at',created_at) FROM audience UNION ALL
+        SELECT 'ad_campaign',:id,json_object('id',:id,'post',json(:post),'state','running','cursor',0,'max_id',COALESCE((SELECT MAX(id) FROM audience),0),'total',(SELECT COUNT(*) FROM audience),'created_at',:created)
+      ) INSERT INTO sjc_records(kind,record_key,payload)
+      SELECT kind,record_key,payload FROM entries WHERE EXISTS(SELECT 1 FROM permitted)
+      ON CONFLICT(kind,record_key) DO UPDATE SET payload=excluded.payload WHERE excluded.kind='ad_control'`,{':id':id,':prefix':id+':%',':day':day,':limit':limit,':audit_key':id+':start',':audit':JSON.stringify({owner:OWNER_ID,action:'start',id,at:requestedAt}),':post':JSON.stringify(draft),':created':requestedAt});
+}
+
 export async function adRoute(bot,action) {
   const requestedAt=new Date().toISOString();
   if(action==='ads:off'||action==='ads:on') {
@@ -115,24 +138,7 @@ export async function adRoute(bot,action) {
       // and current pointer. ad_current in metadata is only a compatibility cache.
       // An interrupted older release may have reserved this ID already; finish that
       // initialization using its existing snapshot rather than consume another launch.
-      const launched=await bot.store.db.run(`WITH existing AS (
-        SELECT json_extract(payload,'$.uid') AS id,json_extract(payload,'$.created_at') AS created_at
-        FROM sjc_records WHERE kind='ad_target' AND record_key LIKE :prefix
-      ), audience AS (
-        SELECT id,created_at FROM existing UNION ALL
-        SELECT id,json_extract(payload,'$.created_at') AS created_at ${audienceSQL} AND NOT EXISTS(SELECT 1 FROM existing)
-      ), permitted AS (
-        SELECT 1 WHERE EXISTS(SELECT 1 FROM sjc_records WHERE kind='ad_launch' AND record_key=:id)
-        OR (SELECT COUNT(*) FROM sjc_records WHERE kind='ad_launch' AND json_extract(payload,'$.day')=:day)<:limit
-      ), entries(kind,record_key,payload) AS (
-        SELECT 'ad_launch',:id,json_object('day',:day) UNION ALL
-        SELECT 'ad_audit',:audit_key,:audit UNION ALL
-        SELECT 'ad_control','current',json_object('id',:id) UNION ALL
-        SELECT 'ad_target',:id || ':' || printf('%020d',id),json_object('uid',id,'created_at',created_at) FROM audience UNION ALL
-        SELECT 'ad_campaign',:id,json_object('id',:id,'post',json(:post),'state','running','cursor',0,'max_id',COALESCE((SELECT MAX(id) FROM audience),0),'total',(SELECT COUNT(*) FROM audience),'created_at',:created)
-      ) INSERT INTO sjc_records(kind,record_key,payload)
-      SELECT kind,record_key,payload FROM entries WHERE EXISTS(SELECT 1 FROM permitted)
-      ON CONFLICT(kind,record_key) DO UPDATE SET payload=excluded.payload WHERE excluded.kind='ad_control'`,{':id':id,':prefix':id+':%',':day':day,':limit':await bot.store.meta('ad_daily_limit') || 3,':audit_key':id+':start',':audit':JSON.stringify({owner:OWNER_ID,action:'start',id,at:requestedAt}),':post':JSON.stringify(draft),':created':requestedAt});
+      const launched=await launchCampaign(bot.store,{id,draft,day,requestedAt,limit:await bot.store.meta('ad_daily_limit') || 3});
       if(launched.rowsAffected===0) return bot.panel('Суточный лимит запусков исчерпан. Новый лимит — после 00:00 UTC.',BACK);
       await bot.store.setMeta('ad_current',id);
     } finally {await bot.store.unlock('ad_worker',lock);}

@@ -13,6 +13,10 @@ from vacancy_availability import inspect_batch
 MAX_BATCH_BYTES = 90 * 1024
 
 
+class BudgetReached(RuntimeError):
+    """The time budget ended this run. Work already saved is kept; this is not a failure."""
+
+
 def upload_batches(jobs):
     """Keep full public descriptions without exceeding a bounded RPC payload."""
     batch, size = [], 2
@@ -90,19 +94,19 @@ def main():
         for source in SOURCES:
             if source_enabled(source):
                 if time.monotonic() >= deadline:
-                    raise RuntimeError('Collection budget reached while loading source positions')
+                    raise BudgetReached('Collection budget reached while loading source positions')
                 crawl_states[source] = invoke('collection_state', owner=owner, source=source).get('state', {})
         sent, uncertain = notify(min(deadline, time.monotonic()+30))
         totals['sent'] += sent; totals['uncertain'] += uncertain
         def on_source(source, jobs, status):
             if time.monotonic() > deadline:
-                raise RuntimeError('Collection budget reached; saved results retained for next cycle')
+                raise BudgetReached('Collection budget reached; saved results retained for next cycle')
             enriched = [enrich_job(job) for job in jobs]
             batches = list(upload_batches(enriched))
             added = 0
             for batch in batches:
                 if time.monotonic() >= deadline:
-                    raise RuntimeError('Collection budget reached; source position retained for retry')
+                    raise BudgetReached('Collection budget reached; source position retained for retry')
                 written = invoke('collect', source=source, jobs=batch, owner=owner)['added']
                 added += written
                 totals['added'] += written
@@ -110,7 +114,7 @@ def main():
             # RPC's byte budget with long descriptions. Earlier upload failure
             # leaves the old source position intact for a safe retry.
             if time.monotonic() >= deadline:
-                raise RuntimeError('Collection budget reached; source position retained for retry')
+                raise BudgetReached('Collection budget reached; source position retained for retry')
             invoke('collect', source=source, jobs=[], status=status, owner=owner)
             totals['sources'] += 1
             if (status.get('state') in ('ok', 'empty') and status.get('healthy') is not False
@@ -136,11 +140,17 @@ def main():
         sent, uncertain = notify(deadline)
         totals['sent'] += sent; totals['uncertain'] += uncertain
         failed = False
+    except BudgetReached as stop:
+        # Sources saved before the stop stay saved; the next cycle resumes from them.
+        # Only a real error should mark the run as failed.
+        totals['budget_stopped'] = True
+        failed = False
+        print(stop, flush=True)
     finally:
         completed = invoke('collection_end',owner=owner,failed=failed,totals=totals)
         if completed.get('released') is not True:
             raise RuntimeError('Collection completion not confirmed; inspect state before retrying')
-    print('Collection complete:', json.dumps(totals))
+    print('Collection stopped at the time budget; saved work is kept:' if totals.get('budget_stopped') else 'Collection complete:', json.dumps(totals))
     if not failed and totals['healthy_sources'] > 0:
         # The success heartbeat is committed first. Reuse the watchdog's durable
         # transition claims so recovery is prompt without duplicate notices.

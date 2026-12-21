@@ -92,6 +92,16 @@ test('collection due catches missed schedules using successful collection and on
  await f.store.setMeta('active',false);assert.deepEqual(await cli(f,'collection_due'),{active:false,due:false,last_successful_collection:stale,running:false});
 });
 
+test('a run stopped by its time budget keeps saved sources but does not refresh freshness',async()=>{
+ const f=await fixture();await cli(f,'collection_begin');const run=await f.store.meta('collection_run'),fields={owner:run.owner};
+ await cli(f,'collect',{...fields,source,jobs:[vacancy(1)],status:{state:'ok',checked_at:new Date().toISOString()}});
+ await cli(f,'collection_end',{...fields,totals:{sources:1,healthy_sources:1,added:1,budget_stopped:true}});
+ assert.equal(await f.store.meta('last_successful_collection'),null);
+ assert.equal((await f.store.meta('last_collection')).failed,false);
+ assert.equal((await cli(f,'collection_due')).last_successful_collection,null);
+ assert.equal((await f.store.db.get("SELECT COUNT(*) AS n FROM sjc_jobs")).n,1);
+});
+
 test('owner diagnostics distinguish discovered, parsed and unfinished work without exposing checkpoints',async()=>{
  const f=await fixture(),status={state:'partial',detail:'Есть следующая страница',checked_at:new Date().toISOString(),discovered:96,inspected:24,parsed_count:20,rejected:{not_job:3,parse_error:1},skipped_known:12,backlog:36,truncated:true,listing_pages:2,crawl_state:checkpoint()};
  await cli(f,'collection_begin');await cli(f,'collect',{source,jobs:[],status});

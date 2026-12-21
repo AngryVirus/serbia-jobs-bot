@@ -70,6 +70,29 @@ class CollectionWorkerTests(unittest.TestCase):
                 invoke.assert_called_once_with('notify_batch', limit=10)
                 sleep.assert_not_called()
 
+    def test_budget_stop_keeps_saved_work_and_does_not_mark_the_run_failed(self):
+        def invoke(operation, **fields):
+            if operation == 'init': return {'active': True}
+            if operation == 'collection_state': return {'state': {}}
+            if operation == 'collection_end': return {'released': True}
+            return {}
+
+        def collect_all(**fields):
+            # The source finishes after the run's budget has ended.
+            with patch.object(collect.time, 'monotonic', return_value=10**9):
+                fields['on_source']('radim', [], {'state': 'ok', 'healthy': True})
+
+        output = io.StringIO()
+        with patch.object(collect, 'invoke', side_effect=invoke) as calls, \
+             patch.object(collect, 'collect_all', side_effect=collect_all), \
+             patch.object(collect, 'notify', return_value=(0, 0)), \
+             contextlib.redirect_stdout(output):
+            collect.main()
+        completed = next(call for call in calls.call_args_list if call.args == ('collection_end',))
+        self.assertIs(completed.kwargs['failed'], False)
+        self.assertIs(completed.kwargs['totals']['budget_stopped'], True)
+        self.assertIn('time budget', output.getvalue())
+
     def test_expired_budget_does_not_start_a_cloud_batch(self):
         with patch.object(collect.time, 'monotonic', return_value=10), patch.object(collect, 'invoke') as invoke:
             self.assertEqual(collect.notify(10), (0, 0))
